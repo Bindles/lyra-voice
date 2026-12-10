@@ -50,6 +50,14 @@ describe("CommandRegistry", () => {
     expect(registry.match("make me a sandwich", context())).toBeNull();
   });
 
+  it("does not build route details for match()", () => {
+    const registry = new CommandRegistry(commands);
+    const route = vi.spyOn(registry, "route");
+
+    expect(registry.match("run", context())?.command.id).toBe("run");
+    expect(route).not.toHaveBeenCalled();
+  });
+
   it("respects when()", () => {
     const registry = new CommandRegistry(commands);
     expect(registry.match("secret", context())).toBeNull();
@@ -120,5 +128,95 @@ describe("CommandRegistry", () => {
   it("rejects invalid definitions", () => {
     expect(() => new CommandRegistry([{ id: "", phrases: ["x"], run }])).toThrow(/non-empty id/);
     expect(() => new CommandRegistry([{ id: "x", phrases: [], run }])).toThrow(/at least one phrase/);
+  });
+});
+
+describe("CommandRegistry diagnostics", () => {
+  it("explains a winner and the command it beat", () => {
+    const registry = new CommandRegistry([
+      { id: "one", phrases: ["do the thing"], run, priority: 5 },
+      { id: "two", phrases: ["do the thing"], run },
+    ]);
+
+    const route = registry.route("do the thing", context());
+
+    expect(route.match?.command.id).toBe("one");
+    expect(route.explanation).toContain("one won");
+    expect(route.candidates.map((candidate) => candidate.id)).toEqual(["one", "two"]);
+    expect(route.candidates[0]).toMatchObject({ status: "winner", phrase: "do the thing" });
+    expect(route.candidates[1]).toMatchObject({ status: "lower-score" });
+    expect(route.candidates[1]?.reason).toMatch(/priority/);
+    expect(route.explanation).toContain("on priority");
+  });
+
+  it("marks gated, broken and unmatched commands", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const registry = new CommandRegistry([
+      { id: "gated", phrases: ["run"], when: () => false, run },
+      {
+        id: "broken",
+        phrases: ["run"],
+        when: () => {
+          throw new Error("no");
+        },
+        run,
+      },
+      { id: "other", phrases: ["clear console"], run },
+    ]);
+
+    const route = registry.route("run", context());
+
+    expect(route.match).toBeNull();
+    expect(route.candidates.find((candidate) => candidate.id === "gated")?.status).toBe("gated");
+    expect(route.candidates.find((candidate) => candidate.id === "broken")?.status).toBe(
+      "gate-error",
+    );
+    expect(route.candidates.find((candidate) => candidate.id === "broken")?.reason).toContain(
+      "no",
+    );
+    expect(route.candidates.find((candidate) => candidate.id === "other")?.status).toBe(
+      "unmatched",
+    );
+    expect(route.explanation).toContain("No command phrase matched");
+    expect(route.explanation).toContain("1 gated off");
+    expect(route.explanation).toContain("1 with a when() error");
+    warn.mockRestore();
+  });
+
+  it("explains a score below the threshold", () => {
+    const registry = new CommandRegistry([{ id: "run", phrases: ["run"], run }]);
+    const route = registry.route("run", context(), 0.99);
+
+    expect(route.match).toBeNull();
+    expect(route.candidates[0]).toMatchObject({ id: "run", status: "below-threshold" });
+    expect(route.explanation).toBe("No command passed the 0.99 threshold. Best: run at 0.9.");
+  });
+
+  it("reports an empty registry", () => {
+    const route = new CommandRegistry().route("run", context());
+    expect(route.match).toBeNull();
+    expect(route.candidates).toEqual([]);
+    expect(route.explanation).toBe("No commands are registered.");
+  });
+
+  it("reports the registration-order tie-break", () => {
+    const registry = new CommandRegistry([
+      { id: "first", phrases: ["do the thing"], run },
+      { id: "second", phrases: ["do the thing"], run },
+    ]);
+
+    const route = registry.route("do the thing", context());
+
+    expect(route.match?.command.id).toBe("first");
+    expect(route.candidates[1]).toMatchObject({ id: "second", status: "tie-break" });
+    expect(route.candidates[1]?.reason).toContain("registered first");
+  });
+
+  it("keeps enough precision when score and threshold look equal", () => {
+    const registry = new CommandRegistry([{ id: "run", phrases: ["run"], run }]);
+    const route = registry.route("run", context(), 0.90001);
+
+    expect(route.candidates[0]?.reason).toContain("0.90001");
+    expect(route.explanation).toContain("0.90001");
   });
 });

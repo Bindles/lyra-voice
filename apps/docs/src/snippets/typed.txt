@@ -1,0 +1,8 @@
+const result = await voice.dispatch("make it blue", {
+  source: "typed",
+  commandsOnly: true,
+});
+
+if (result.kind === "command") {
+  // The same run() ran. Unmatched text is ignored.
+}

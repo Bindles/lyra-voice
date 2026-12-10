@@ -17,7 +17,12 @@ export { createVoice, VoiceSession } from "./core/session";
 export { createSettingsStore, DEFAULT_SETTINGS, type SettingsStore } from "./core/settings";
 export { createWakeDetector, type WakeDetector, type WakeMatch } from "./core/wake";
 
-export { CommandRegistry, defineCommands, type CommandMatch } from "./commands/registry";
+export {
+  CommandRegistry,
+  defineCommands,
+  type CommandMatch,
+  type CommandRoute,
+} from "./commands/registry";
 export { compilePhrase, matchPhrase, normalizeText, similarity, type CompiledPhrase, type PhraseMatch } from "./commands/phrase";
 export {
   createEditorCommands,
@@ -51,6 +56,8 @@ export type {
   VoiceCoderPorts,
   WriteProgress,
 } from "./coder/types";
+
+export { createVoiceDebugger } from "./debug/debugger";
 
 export { formatDictation } from "./dictation/format";
 export { toSpeakable, humanizeCode, stripMarkdown, type SpeakableOptions } from "./output/speech-text";

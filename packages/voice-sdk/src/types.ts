@@ -162,6 +162,43 @@ export interface VoiceCommandMatch {
   score: number;
 }
 
+/* ------------------------------------------------------------------ *
+ * Confirmation
+ * ------------------------------------------------------------------ */
+
+/** How a yes/no check ended. */
+export type ConfirmationState = "pending" | "confirmed" | "denied" | "timeout" | "cancelled";
+
+/** The current or last yes/no check. */
+export interface ConfirmationEvent {
+  question: string;
+  state: ConfirmationState;
+  /** `true` only for a clear yes; `false` for no, timeout or cancellation; `null` while pending. */
+  answer: boolean | null;
+  /** When the check stops waiting (milliseconds since the epoch). */
+  expiresAt: number;
+  /** Why the check ended: `timeout`, `aborted`, `stopped`, `replaced`, `disposed`, ... */
+  reason?: string;
+  /** The spoken or typed words that answered, when there were any. */
+  transcript?: string;
+  source?: "speech" | "typed";
+}
+
+/** A check that is waiting for an answer right now. */
+export interface PendingConfirmation {
+  question: string;
+  startedAt: number;
+  expiresAt: number;
+  timeoutMs: number;
+}
+
+export interface ConfirmOptions {
+  /** Milliseconds to wait before resolving false. Default 10 000. */
+  timeoutMs?: number;
+  /** Abort to resolve false and close the prompt. */
+  signal?: AbortSignal;
+}
+
 export interface DispatchOptions {
   /**
    * Speech gets dictation cleanup (spoken punctuation and numbers). Typed text
@@ -186,6 +223,14 @@ export interface VoiceFacade {
   getState(): VoiceState;
   getMode(): ListeningMode;
   readonly settings: VoiceSettings;
+  readonly pendingConfirmation: PendingConfirmation | null;
+  /**
+   * Ask a yes/no question. Resolves true only for a clear yes; no, timeout,
+   * `stop()`, `cancel()`, a new check or `dispose()` resolve false.
+   */
+  confirm(question: string, options?: ConfirmOptions): Promise<boolean>;
+  /** Close a pending check and resolve it false. Returns true when one was open. */
+  cancelConfirmation(reason?: string): boolean;
   updateSettings(patch: Partial<VoiceSettings>): void;
 }
 
@@ -236,6 +281,33 @@ export interface CommandHint {
   phrases: string[];
 }
 
+/** Why a command did or did not win a turn. */
+export type CommandCandidateStatus =
+  | "winner"
+  | "below-threshold"
+  | "lower-score"
+  | "tie-break"
+  | "gated"
+  | "gate-error"
+  | "unmatched";
+
+/** One command considered for a transcript, with the reason for its rank. */
+export interface CommandCandidate {
+  id: string;
+  label: string;
+  /** The phrase template that produced the best score, when one matched. */
+  phrase?: string;
+  slots?: Record<string, string>;
+  /** Final score after the priority bonus, 0..1. */
+  score: number;
+  /** Phrase score before the priority bonus. */
+  phraseScore?: number;
+  priority: number;
+  status: CommandCandidateStatus;
+  /** A short sentence for a debug panel or a test. */
+  reason: string;
+}
+
 export type TurnKind = "command" | "dictation" | "assistant" | "wake" | "ignored";
 
 export interface TurnResult {
@@ -247,6 +319,87 @@ export interface TurnResult {
   slots?: Record<string, string>;
   score?: number;
   reason?: string;
+}
+
+/* ------------------------------------------------------------------ *
+ * Debugger
+ * ------------------------------------------------------------------ */
+
+export type VoiceDebugSource = "speech" | "typed";
+
+/** A yes/no decision made during a turn, saved for replay. */
+export interface VoiceDebugConfirmation {
+  question: string;
+  answer: boolean;
+  /** Missing on a hand-written fixture; present on a recorded turn. */
+  state?: Exclude<ConfirmationState, "pending">;
+  transcript?: string;
+  source?: "speech" | "typed";
+}
+
+export interface VoiceDebugTiming {
+  /** Time from the last final result to routing. Zero for typed input. */
+  queuedMs: number;
+  /** Time spent scoring every command. */
+  matchMs: number;
+  /** Time spent waiting for yes/no answers. */
+  confirmationMs: number;
+  /** Time from the end of matching to the turn result, excluding confirmation waits. */
+  runMs: number;
+  /** Time for the whole dispatch. */
+  totalMs: number;
+}
+
+/** One routed turn, with everything needed to explain a match decision. */
+export interface VoiceDebugTurn {
+  id: number;
+  /** Epoch milliseconds when routing started. */
+  at: number;
+  transcript: string;
+  source: VoiceDebugSource;
+  threshold: number;
+  /** Winning command first, then the other scored commands, then skipped ones. */
+  candidates: CommandCandidate[];
+  winnerId?: string;
+  result: TurnResult;
+  confirmations: VoiceDebugConfirmation[];
+  commandsOnly: boolean;
+  timing: VoiceDebugTiming;
+  /** One sentence that explains the routing decision. */
+  explanation: string;
+  /** Set by a debugger when the turn came from `replay()`. */
+  replayed?: boolean;
+}
+
+/** A turn saved by a debugger. Keep it small so it can be a test fixture. */
+export interface VoiceDebugRecord {
+  transcript: string;
+  source?: VoiceDebugSource;
+  commandsOnly?: boolean;
+  confirmations?: VoiceDebugConfirmation[];
+}
+
+export interface VoiceDebuggerSnapshot {
+  /** Newest turn first. */
+  entries: VoiceDebugTurn[];
+  recorded: VoiceDebugRecord[];
+  recording: boolean;
+}
+
+export interface VoiceDebugger {
+  readonly entries: VoiceDebugTurn[];
+  readonly recorded: VoiceDebugRecord[];
+  readonly recording: boolean;
+  subscribe(listener: () => void): () => void;
+  /** A stable snapshot for `useSyncExternalStore`. */
+  getSnapshot(): VoiceDebuggerSnapshot;
+  startRecording(): void;
+  stopRecording(): void;
+  /** Clear the live history and the recording. */
+  clear(): void;
+  /** Send recorded turns through `dispatch()` again. Replay is not recorded. */
+  replay(records?: VoiceDebugRecord[]): Promise<TurnResult[]>;
+  dispose(): void;
 }
 
 /* ------------------------------------------------------------------ *
@@ -335,6 +488,10 @@ export interface VoiceEventMap {
   dictation: { text: string; raw: string; source: "voice" | "typed" };
   /** Assistant output. `final` marks the end of the reply. */
   reply: { text: string; final: boolean };
+  /** A yes/no check opened, or settled as confirmed, denied, timeout or cancelled. */
+  confirmation: ConfirmationEvent;
+  /** Routing detail for the debug panel: candidates, scores, reasons and timing. */
+  debug: VoiceDebugTurn;
   turn: { result: TurnResult };
   /** Speech-engine progress and problems, e.g. an on-device model loading. */
   recognition: { status: RecognitionStatus; message?: string };
@@ -392,6 +549,8 @@ export interface VoiceConfig {
   commandThreshold?: number;
   /** Turns of assistant memory to keep. Default 12. */
   historyLimit?: number;
+  /** How long `confirm()` waits for an answer. Default 10 000 ms. */
+  confirmationTimeoutMs?: number;
   /** Initial user settings (persisted values win). */
   settings?: Partial<VoiceSettings>;
   /** Where to persist settings. Defaults to localStorage. `false` disables. */

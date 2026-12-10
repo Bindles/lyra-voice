@@ -1,4 +1,11 @@
-import type { CommandAlternative, CommandContext, CommandDefinition, CommandHint } from "../types";
+import type {
+  CommandAlternative,
+  CommandCandidate,
+  CommandCandidateStatus,
+  CommandContext,
+  CommandDefinition,
+  CommandHint,
+} from "../types";
 import { compilePhrase, matchPhrase, type CompiledPhrase } from "./phrase";
 
 export interface CommandMatch {
@@ -9,9 +16,34 @@ export interface CommandMatch {
   alternatives: CommandAlternative[];
 }
 
+/** A routing decision with every command it considered. */
+export interface CommandRoute {
+  match: CommandMatch | null;
+  /** Winning command first, then scored runners-up, then skipped commands. */
+  candidates: CommandCandidate[];
+  threshold: number;
+  explanation: string;
+}
+
 interface Entry {
   command: CommandDefinition;
   phrases: CompiledPhrase[];
+}
+
+interface ScoredCommand {
+  entry: Entry;
+  phrase: string;
+  slots: Record<string, string>;
+  score: number;
+  phraseScore: number;
+}
+
+interface Decision {
+  match: CommandMatch | null;
+  winner: ScoredCommand | null;
+  ranked: ScoredCommand[];
+  skipped: CommandCandidate[];
+  threshold: number;
 }
 
 const DEFAULT_THRESHOLD = 0.72;
@@ -97,58 +129,152 @@ export class CommandRegistry {
    * `alternatives` lists close runners-up so the UI can offer a correction.
    */
   match(text: string, context: CommandContext, threshold = DEFAULT_THRESHOLD): CommandMatch | null {
-    const scored: Array<{ entry: Entry; phrase: string; slots: Record<string, string>; score: number }> = [];
+    return this.decide(text, context, threshold, false).match;
+  }
+
+  /**
+   * The same decision as `match()`, plus every candidate and a readable reason.
+   * The debug panel uses this. Production routing calls `match()`, which skips
+   * the candidate strings.
+   */
+  route(text: string, context: CommandContext, threshold = DEFAULT_THRESHOLD): CommandRoute {
+    const decision = this.decide(text, context, threshold, true);
+    const { match, winner, ranked, skipped } = decision;
+
+    const candidates: CommandCandidate[] = ranked.map((item) => {
+      const status = candidateStatus(item, winner, threshold);
+      return {
+        id: item.entry.command.id,
+        label: item.entry.command.label ?? item.entry.command.id,
+        phrase: item.phrase,
+        slots: item.slots,
+        score: round(item.score),
+        phraseScore: round(item.phraseScore),
+        priority: item.entry.command.priority ?? 0,
+        status,
+        reason: candidateReason(item, winner, threshold, status),
+      };
+    });
+
+    skipped.sort((left, right) => left.id.localeCompare(right.id));
+    candidates.push(...skipped);
+
+    return {
+      match,
+      candidates,
+      threshold,
+      explanation: explainRoute(ranked, winner, threshold, skipped, this.entries.size),
+    };
+  }
+
+  /**
+   * One matching core for both APIs. `diagnostics` keeps the skipped candidates
+   * and their reasons for the debug route; the production path leaves them out.
+   */
+  private decide(
+    text: string,
+    context: CommandContext,
+    threshold: number,
+    diagnostics: boolean,
+  ): Decision {
+    const skipped: CommandCandidate[] = [];
+    const scored: ScoredCommand[] = [];
 
     for (const entry of this.entries.values()) {
       const command = entry.command;
+      const priority = command.priority ?? 0;
+      const base = { id: command.id, label: command.label ?? command.id, priority };
+
       if (command.when) {
         try {
-          if (!command.when(context)) continue;
+          if (!command.when(context)) {
+            if (diagnostics) {
+              skipped.push({
+                ...base,
+                score: 0,
+                status: "gated",
+                reason: "Skipped: when() returned false.",
+              });
+            }
+            continue;
+          }
         } catch (error) {
           console.warn(`[lyra] when() for command "${command.id}" threw`, error);
+          if (diagnostics) {
+            const detail = (error instanceof Error ? error.message : String(error)).trim();
+            const reason = detail
+              ? `Skipped: when() threw: ${
+                  detail.length > 160 ? `${detail.slice(0, 157)}…` : detail
+                }`
+              : "Skipped: when() threw.";
+            skipped.push({
+              ...base,
+              score: 0,
+              status: "gate-error",
+              reason,
+            });
+          }
           continue;
         }
       }
-      let bestForCommand: { phrase: string; slots: Record<string, string>; score: number } | null = null;
+
+      let best: { phrase: string; slots: Record<string, string>; score: number } | null = null;
       for (const phrase of entry.phrases) {
         const match = matchPhrase(text, phrase);
         if (!match) continue;
-        if (!bestForCommand || match.score > bestForCommand.score) {
-          bestForCommand = { phrase: phrase.source, slots: match.slots, score: match.score };
+        if (!best || match.score > best.score) {
+          best = { phrase: phrase.source, slots: match.slots, score: match.score };
         }
       }
-      if (bestForCommand) scored.push({ entry, ...bestForCommand });
+
+      if (!best) {
+        if (diagnostics) {
+          skipped.push({
+            ...base,
+            score: 0,
+            status: "unmatched",
+            reason: "No phrase matched.",
+          });
+        }
+        continue;
+      }
+
+      scored.push({
+        entry,
+        phrase: best.phrase,
+        slots: best.slots,
+        phraseScore: best.score,
+        score: Math.min(1, best.score + priority * 0.001),
+      });
     }
 
-    if (!scored.length) return null;
+    const ranked = scored.sort(
+      (left, right) =>
+        right.score - left.score ||
+        (right.entry.command.priority ?? 0) - (left.entry.command.priority ?? 0) ||
+        right.phrase.length - left.phrase.length,
+    );
+    const leader = ranked[0];
+    const winner = leader && leader.score >= threshold ? leader : null;
 
-    const ranked = scored
-      .map((item) => ({
-        ...item,
-        score: Math.min(1, item.score + (item.entry.command.priority ?? 0) * 0.001),
-      }))
-      .sort(
-        (left, right) =>
-          right.score - left.score ||
-          (right.entry.command.priority ?? 0) - (left.entry.command.priority ?? 0) ||
-          right.phrase.length - left.phrase.length,
-      );
+    const match: CommandMatch | null = winner
+      ? {
+          command: winner.entry.command,
+          phrase: winner.phrase,
+          slots: winner.slots,
+          score: round(winner.score),
+          alternatives: ranked
+            .slice(1, 4)
+            .filter((item) => item.score >= threshold - 0.12)
+            .map((item) => ({
+              id: item.entry.command.id,
+              score: round(item.score),
+              phrase: item.phrase,
+            })),
+        }
+      : null;
 
-    const winner = ranked[0]!;
-    if (winner.score < threshold) return null;
-
-    const alternatives: CommandAlternative[] = ranked
-      .slice(1, 4)
-      .filter((item) => item.score >= threshold - 0.12)
-      .map((item) => ({ id: item.entry.command.id, score: round(item.score), phrase: item.phrase }));
-
-    return {
-      command: winner.entry.command,
-      phrase: winner.phrase,
-      slots: winner.slots,
-      score: round(winner.score),
-      alternatives,
-    };
+    return { match, winner, ranked, skipped, threshold };
   }
 
   private validate(command: CommandDefinition): void {
@@ -175,8 +301,128 @@ export class CommandRegistry {
   }
 }
 
+function candidateStatus(
+  item: ScoredCommand,
+  winner: ScoredCommand | null,
+  threshold: number,
+): CommandCandidateStatus {
+  if (!winner) return "below-threshold";
+  if (item === winner) return "winner";
+  if (item.score < threshold) return "below-threshold";
+  if (Math.abs(item.score - winner.score) < 1e-9) return "tie-break";
+  return "lower-score";
+}
+
+function candidateReason(
+  item: ScoredCommand,
+  winner: ScoredCommand | null,
+  threshold: number,
+  status: CommandCandidateStatus,
+): string {
+  const score = formatScore(item.score);
+  switch (status) {
+    case "winner":
+      return `Won at ${score}.`;
+    case "below-threshold": {
+      const tight = formatScore(item.score) === formatScore(threshold);
+      const scoreText = tight ? String(Number(item.score.toFixed(6))) : score;
+      const thresholdText = tight
+        ? String(Number(threshold.toFixed(6)))
+        : formatScore(threshold);
+      return `Score ${scoreText} is below the ${thresholdText} threshold.`;
+    }
+    case "lower-score": {
+      const winnerId = winner!.entry.command.id;
+      const winnerPriority = winner!.entry.command.priority ?? 0;
+      if (item.phraseScore > winner!.phraseScore) {
+        return `Phrase ${formatScore(item.phraseScore)} beat ${winnerId} at ${formatScore(
+          winner!.phraseScore,
+        )}, but ${winnerId} won on priority ${winnerPriority}.`;
+      }
+      if (
+        Math.abs(item.phraseScore - winner!.phraseScore) < 1e-9 &&
+        (item.entry.command.priority ?? 0) !== winnerPriority
+      ) {
+        return `Tied on the phrase at ${formatScore(item.phraseScore)}; ${winnerId} won on priority ${winnerPriority}.`;
+      }
+      return `Score ${score} is lower than ${winnerId} at ${formatScore(winner!.score)}.`;
+    }
+    case "tie-break": {
+      const winnerId = winner!.entry.command.id;
+      const priority = item.entry.command.priority ?? 0;
+      const winnerPriority = winner!.entry.command.priority ?? 0;
+      if (priority !== winnerPriority) return `Tied at ${score}; lower priority than ${winnerId}.`;
+      if (item.phrase.length !== winner!.phrase.length) {
+        return `Tied at ${score}; shorter phrase than ${winnerId}.`;
+      }
+      return `Tied at ${score}; ${winnerId} was registered first.`;
+    }
+    case "gated":
+      return "Skipped: when() returned false.";
+    case "gate-error":
+      return "Skipped: when() threw.";
+    case "unmatched":
+      return "No phrase matched.";
+  }
+}
+
+function explainRoute(
+  ranked: ScoredCommand[],
+  winner: ScoredCommand | null,
+  threshold: number,
+  skipped: CommandCandidate[],
+  total: number,
+): string {
+  if (total === 0) return "No commands are registered.";
+  if (winner) {
+    const others = ranked.length - 1;
+    const runnerUp = ranked[1];
+    const priorityWon = Boolean(
+      runnerUp &&
+        (runnerUp.phraseScore > winner.phraseScore ||
+          (Math.abs(runnerUp.phraseScore - winner.phraseScore) < 1e-9 &&
+            (runnerUp.entry.command.priority ?? 0) !==
+              (winner.entry.command.priority ?? 0))),
+    );
+    const win = `${winner.entry.command.id} won at ${formatScore(winner.score)}${
+      priorityWon ? " on priority" : ""
+    }`;
+    if (!others) return `${win}.`;
+    return `${win}; ${others} other command${others === 1 ? " was" : "s were"} scored.`;
+  }
+
+  if (ranked.length) {
+    const best = ranked[0]!;
+    const tight = formatScore(best.score) === formatScore(threshold);
+    const thresholdText = tight
+      ? String(Number(threshold.toFixed(6)))
+      : formatScore(threshold);
+    return `No command passed the ${thresholdText} threshold. Best: ${
+      best.entry.command.id
+    } at ${formatScore(best.score)}.`;
+  }
+
+  const gated = skipped.filter((candidate) => candidate.status === "gated").length;
+  const errors = skipped.filter((candidate) => candidate.status === "gate-error").length;
+  const unmatched = skipped.filter((candidate) => candidate.status === "unmatched").length;
+  if (gated || errors) {
+    const parts: string[] = [];
+    if (gated) parts.push(`${gated} gated off`);
+    if (errors) parts.push(`${errors} with a when() error`);
+    const blocked = parts.join(" and ");
+    return unmatched
+      ? `No command phrase matched; ${blocked}.`
+      : `No command could run: ${blocked}.`;
+  }
+  return "No command phrase matched.";
+}
+
 function round(value: number): number {
   return Math.round(value * 1000) / 1000;
+}
+
+function formatScore(value: number): string {
+  return String(round(value));
 }
 
 /** Identity helper that gives editors autocomplete for command definitions. */

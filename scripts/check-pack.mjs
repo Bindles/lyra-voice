@@ -93,27 +93,36 @@ try {
 
   writeFileSync(
     join(consumer, "runtime.mjs"),
-    `import { createVoice, createVoiceCoder } from "@lyra/voice";
-import { VoiceDock } from "@lyra/voice/react";
+    `import { createVoice, createVoiceCoder, createVoiceDebugger } from "@lyra/voice";
+import { VoiceDock, VoiceDebugPanel } from "@lyra/voice/react";
 const css = import.meta.resolve("@lyra/voice/styles.css");
+const debugCss = import.meta.resolve("@lyra/voice/debug.css");
 if (typeof createVoice !== "function") throw new Error("createVoice missing");
 if (typeof createVoiceCoder !== "function") throw new Error("createVoiceCoder missing");
+if (typeof createVoiceDebugger !== "function") throw new Error("createVoiceDebugger missing");
 if (typeof VoiceDock !== "function") throw new Error("VoiceDock missing");
+if (typeof VoiceDebugPanel !== "function") throw new Error("VoiceDebugPanel missing");
 if (!css.endsWith("dist/react/styles.css")) throw new Error(\`unexpected css target: \${css}\`);
-console.log("runtime ok", css);
+if (!debugCss.endsWith("dist/react/debug.css")) throw new Error(\`unexpected debug css target: \${debugCss}\`);
+console.log("runtime ok", css, debugCss);
 `,
   );
 
   writeFileSync(
     join(consumer, "consumer.ts"),
-    `import { createVoice, createVoiceCoder, type BuildState } from "@lyra/voice";
-import { VoiceDock } from "@lyra/voice/react";
+    `import { createVoice, createVoiceCoder, createVoiceDebugger, type BuildState, type VoiceDebugTurn } from "@lyra/voice";
+import { VoiceDock, VoiceDebugPanel } from "@lyra/voice/react";
 declare const state: BuildState;
+declare const turn: VoiceDebugTurn;
 const voice = createVoice({ commands: [] });
+const debug = createVoiceDebugger(voice);
 void voice;
+void debug;
 void createVoiceCoder;
 void state;
+void turn;
 void VoiceDock;
+void VoiceDebugPanel;
 `,
   );
 

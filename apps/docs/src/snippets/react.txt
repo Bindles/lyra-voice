@@ -1,0 +1,16 @@
+const commands = useMemo(() => [blueCommand], []);
+const config = useMemo(
+  () => ({ mode: "hands-free", commands }),
+  [commands],
+);
+
+return (
+  <VoiceProvider config={config}>
+    <Demo />
+  </VoiceProvider>
+);
+
+function Demo() {
+  const { listening, toggle, dispatch } = useVoice();
+  // Render the panel, mic button and typed form.
+}

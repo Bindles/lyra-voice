@@ -1,0 +1,11 @@
+{
+  id: "blue",
+  phrases: ["make it blue", "turn it blue", "go blue"],
+  label: "Make it blue",
+  example: "make it blue",
+  run: ({ transcript }) => {
+    document.querySelector("#panel")!.setAttribute("data-color", "blue");
+    document.querySelector("#status")!.textContent =
+      `Command ran from “${transcript}”.`;
+  },
+}

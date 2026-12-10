@@ -22,6 +22,7 @@ import type {
   AssistantContext,
   ChatTurn,
   CommandContext,
+  ConfirmOptions,
   DictationConfig,
   DispatchOptions,
   ListeningMode,
@@ -29,9 +30,11 @@ import type {
   RecognitionResult,
   RecognitionStatus,
   SynthesisAdapter,
+  PendingConfirmation,
   TurnResult,
   VoiceCommandMatch,
   VoiceConfig,
+  VoiceDebugConfirmation,
   VoiceError,
   VoiceEventHandlers,
   VoiceEventMap,
@@ -39,6 +42,10 @@ import type {
   VoiceSettings,
   VoiceState,
 } from "../types";
+import {
+  ConfirmationController,
+  DEFAULT_CONFIRMATION_TIMEOUT_MS,
+} from "./confirmation";
 import { createSettingsStore, type SettingsStore } from "./settings";
 import { SpeechQueue } from "./speech-queue";
 import { createWakeDetector, type WakeDetector } from "./wake";
@@ -94,6 +101,15 @@ function normalizePhrase(text: string): string {
     .trim();
 }
 
+/** Monotonic time for durations; the epoch time is kept separately for display. */
+function nowMs(): number {
+  return typeof performance !== "undefined" ? performance.now() : Date.now();
+}
+
+function roundMs(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
 export class VoiceSession implements VoiceFacade {
   readonly commands: CommandRegistry;
   private readonly config: VoiceConfig;
@@ -104,6 +120,7 @@ export class VoiceSession implements VoiceFacade {
   private readonly wake: WakeDetector | null;
   private readonly settingsStore: SettingsStore;
   private readonly queue: SpeechQueue;
+  private readonly confirmation: ConfirmationController;
   private readonly facade: VoiceFacade;
   private readonly unsubscribe: Array<() => void> = [];
   private readonly turnControllers = new Set<AbortController>();
@@ -130,6 +147,12 @@ export class VoiceSession implements VoiceFacade {
   private lastFinalText = "";
   private lastFinalAt = 0;
   private lastConfidence = 0.9;
+  private debugSequence = 0;
+  private readonly debugFrames: Array<{
+    confirmations: VoiceDebugConfirmation[];
+    confirmationMs: number;
+    closed: boolean;
+  }> = [];
   private disposed = false;
 
   private commitTimer: ReturnType<typeof setTimeout> | null = null;
@@ -219,6 +242,11 @@ export class VoiceSession implements VoiceFacade {
       },
     });
 
+    this.confirmation = new ConfirmationController(
+      (event) => this.emitter.emit("confirmation", event),
+      config.confirmationTimeoutMs ?? DEFAULT_CONFIRMATION_TIMEOUT_MS,
+    );
+
     const self = this;
     this.facade = {
       speak: (text) => this.speak(text),
@@ -227,6 +255,11 @@ export class VoiceSession implements VoiceFacade {
       start: () => this.start(),
       stop: () => this.stop(),
       cancel: () => this.cancel(),
+      confirm: (question, options) => this.confirm(question, options),
+      cancelConfirmation: (reason) => this.cancelConfirmation(reason),
+      get pendingConfirmation() {
+        return self.pendingConfirmation;
+      },
       getState: () => this.state,
       getMode: () => this.settings.mode,
       get settings() {
@@ -344,6 +377,7 @@ export class VoiceSession implements VoiceFacade {
 
   /** Close the microphone. Pending speech is discarded. */
   stop(): void {
+    this.cancelConfirmation("stopped");
     this.startAttempt += 1;
     this.micOn = false;
     this.wakeArmed = false;
@@ -397,6 +431,7 @@ export class VoiceSession implements VoiceFacade {
 
   /** Abort the current utterance and any speech. Listening continues if it was on. */
   cancel(): void {
+    this.cancelConfirmation("cancelled");
     this.buffer = "";
     this.partialText = "";
     this.releasePending = false;
@@ -410,6 +445,60 @@ export class VoiceSession implements VoiceFacade {
     } else {
       this.setState("idle");
     }
+  }
+
+  /** The yes/no check waiting for an answer, if any. */
+  get pendingConfirmation(): PendingConfirmation | null {
+    return this.confirmation.pending;
+  }
+
+  /**
+   * Ask a yes/no question before a risky action. The answer can be spoken or
+   * typed through the normal pipeline. Resolves true only for a clear yes; no,
+   * timeout, stop, cancel, a replacement check and dispose resolve false.
+   *
+   * The helper does not speak the question. Show it in your UI, or call
+   * `voice.speak(question)` yourself.
+   */
+  confirm(question: string, options: ConfirmOptions = {}): Promise<boolean> {
+    if (this.disposed) return Promise.resolve(false);
+    // Speech heard before the question must not answer it or run later.
+    this.clearTimer("commit");
+    this.buffer = "";
+    this.partialText = "";
+    this.emitter.emit("partial", { text: "" });
+
+    // Keep the decision with the turn being routed, so replay can repeat it.
+    const frame = this.debugFrames[this.debugFrames.length - 1];
+    let off: (() => void) | null = null;
+    let startedAt = 0;
+    if (frame) {
+      startedAt = nowMs();
+      off = this.emitter.on("confirmation", (event) => {
+        if (event.state === "pending") return;
+        if (frame.closed) {
+          off?.();
+          return;
+        }
+        frame.confirmations.push({
+          question: event.question,
+          answer: event.answer === true,
+          state: event.state,
+          transcript: event.transcript,
+          source: event.source,
+        });
+        frame.confirmationMs += nowMs() - startedAt;
+        off?.();
+      });
+    }
+
+    const check = this.confirmation.ask(question, options);
+    return off ? check.finally(() => off?.()) : check;
+  }
+
+  /** Close a pending check as false. Returns true when one was open. */
+  cancelConfirmation(reason = "cancelled"): boolean {
+    return this.confirmation.cancel(reason);
   }
 
   setMode(mode: ListeningMode): void {
@@ -482,10 +571,94 @@ export class VoiceSession implements VoiceFacade {
     const raw = text.trim();
     if (!raw) return { kind: "ignored", transcript: "", reason: "empty" };
 
+    // Typed input answers a pending check before it can route a command.
+    if (this.confirmation.pending) {
+      this.emitter.emit("transcript", { text: raw, confidence: this.lastConfidence });
+      const answer = this.confirmation.parse(raw);
+      if (answer !== null) {
+        if (this.state === "speaking" || this.queue.busy) this.stopSpeaking();
+        this.confirmation.settle(answer, answer ? "confirmed" : "denied", {
+          transcript: raw,
+          source: options.source === "voice" ? "speech" : "typed",
+        });
+        this.emitter.emit("partial", { text: "" });
+        const answered: TurnResult = {
+          kind: "ignored",
+          transcript: raw,
+          reason: answer ? "confirmation confirmed" : "confirmation denied",
+        };
+        this.emitter.emit("turn", { result: answered });
+        return answered;
+      }
+      const blocked: TurnResult = {
+        kind: "ignored",
+        transcript: raw,
+        reason: "awaiting confirmation",
+      };
+      this.emitter.emit("turn", { result: blocked });
+      return blocked;
+    }
+
+    // Building every candidate and reason is only useful when someone listens.
+    const wantsDebug = this.emitter.has("debug");
+    const frame: {
+      confirmations: VoiceDebugConfirmation[];
+      confirmationMs: number;
+      closed: boolean;
+    } | null = wantsDebug
+      ? { confirmations: [], confirmationMs: 0, closed: false }
+      : null;
+    if (frame) this.debugFrames.push(frame);
+
+    const at = Date.now();
+    const startedAt = nowMs();
+    const queuedMs =
+      options.source === "typed" || !this.turnActive || !this.lastFinalAt
+        ? 0
+        : Math.max(0, at - this.lastFinalAt);
+
     this.emitter.emit("transcript", { text: raw, confidence: this.lastConfidence });
     if (this.state === "speaking" || this.queue.busy) this.stopSpeaking();
 
-    const match = this.commands.match(raw, this.commandContext(raw), this.config.commandThreshold ?? 0.72);
+    const context = this.commandContext(raw);
+    const threshold = this.config.commandThreshold ?? 0.72;
+    const matchStartedAt = nowMs();
+    const route = wantsDebug ? this.commands.route(raw, context, threshold) : null;
+    const match = route ? route.match : this.commands.match(raw, context, threshold);
+    const matchMs = roundMs(nowMs() - matchStartedAt);
+
+    const finish = (result: TurnResult): TurnResult => {
+      if (route && frame) {
+        const totalMs = roundMs(nowMs() - startedAt);
+        const confirmationMs = roundMs(frame.confirmationMs);
+        frame.closed = true;
+        const frameIndex = this.debugFrames.indexOf(frame);
+        if (frameIndex !== -1) this.debugFrames.splice(frameIndex, 1);
+
+        this.emitter.emit("debug", {
+          id: ++this.debugSequence,
+          at,
+          transcript: raw,
+          source: options.source === "typed" ? "typed" : "speech",
+          threshold: route.threshold,
+          candidates: route.candidates,
+          winnerId: match?.command.id,
+          result,
+          confirmations: [...frame.confirmations],
+          commandsOnly: Boolean(options.commandsOnly),
+          timing: {
+            queuedMs: roundMs(queuedMs),
+            matchMs,
+            confirmationMs,
+            runMs: roundMs(Math.max(0, totalMs - matchMs - confirmationMs)),
+            totalMs,
+          },
+          explanation: route.explanation,
+        });
+      }
+      return result;
+    };
+
     if (match) {
       this.emitter.emit("command", {
         id: match.command.id,
@@ -523,7 +696,7 @@ export class VoiceSession implements VoiceFacade {
         score: match.score,
       };
       this.emitter.emit("turn", { result });
-      return result;
+      return finish(result);
     }
 
     if (options.commandsOnly) {
@@ -533,7 +706,7 @@ export class VoiceSession implements VoiceFacade {
         reason: "no matching command",
       };
       this.emitter.emit("turn", { result });
-      return result;
+      return finish(result);
     }
 
     const fallback = this.fallbackMode();
@@ -541,13 +714,13 @@ export class VoiceSession implements VoiceFacade {
       const reply = await this.runAssistant(raw);
       const result: TurnResult = { kind: "assistant", transcript: raw, text: reply };
       this.emitter.emit("turn", { result });
-      return result;
+      return finish(result);
     }
 
     if (fallback === "none") {
       const result: TurnResult = { kind: "ignored", transcript: raw, reason: "no matching command" };
       this.emitter.emit("turn", { result });
-      return result;
+      return finish(result);
     }
 
     const typed = options.source === "typed";
@@ -555,12 +728,13 @@ export class VoiceSession implements VoiceFacade {
     this.emitter.emit("dictation", { text: dictated, raw, source: typed ? "typed" : "voice" });
     const result: TurnResult = { kind: "dictation", transcript: raw, text: dictated };
     this.emitter.emit("turn", { result });
-    return result;
+    return finish(result);
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.confirmation.dispose();
     this.startAttempt += 1;
     this.micOn = false;
     for (const controller of this.turnControllers) controller.abort();
@@ -598,6 +772,10 @@ export class VoiceSession implements VoiceFacade {
     if (handlers.command) this.unsubscribe.push(this.emitter.on("command", handlers.command));
     if (handlers.dictation) this.unsubscribe.push(this.emitter.on("dictation", handlers.dictation));
     if (handlers.reply) this.unsubscribe.push(this.emitter.on("reply", handlers.reply));
+    if (handlers.confirmation) {
+      this.unsubscribe.push(this.emitter.on("confirmation", handlers.confirmation));
+    }
+    if (handlers.debug) this.unsubscribe.push(this.emitter.on("debug", handlers.debug));
     if (handlers.turn) this.unsubscribe.push(this.emitter.on("turn", handlers.turn));
     if (handlers.recognition) this.unsubscribe.push(this.emitter.on("recognition", handlers.recognition));
     if (handlers.wake) this.unsubscribe.push(this.emitter.on("wake", handlers.wake));
@@ -701,6 +879,24 @@ export class VoiceSession implements VoiceFacade {
       }
       this.lastFinalText = normalized;
       this.lastFinalAt = Date.now();
+    }
+
+    // While a yes/no check is open, speech can only answer it. A different
+    // command must never run before the risky action is confirmed.
+    if (this.confirmation.pending) {
+      if (!result.isFinal) return;
+      // The assistant's own "yes" or "no" is an echo, not an answer.
+      if (this.looksLikeEcho(text)) return;
+      const answer = this.confirmation.parse(text);
+      this.emitter.emit("transcript", { text, confidence: result.confidence });
+      if (answer === null) return;
+      this.stopSpeaking();
+      this.confirmation.settle(answer, answer ? "confirmed" : "denied", {
+        transcript: text,
+        source: "speech",
+      });
+      this.emitter.emit("partial", { text: "" });
+      return;
     }
 
     const interrupt = this.isInterruptPhrase(text);
@@ -824,6 +1020,7 @@ export class VoiceSession implements VoiceFacade {
     // Emitting first left the orb and the status pill claiming the mic was on
     // after the session had already given up on it.
     if (error.code === "permission-denied" || error.code === "not-supported") {
+      this.cancelConfirmation("microphone unavailable");
       this.micOn = false;
       this.wakeArmed = false;
       this.releasePending = false;
@@ -862,6 +1059,12 @@ export class VoiceSession implements VoiceFacade {
   private async commit(): Promise<void> {
     this.clearTimer("commit");
     if (this.turnActive || this.disposed) return;
+    if (this.confirmation.pending) {
+      this.buffer = "";
+      this.partialText = "";
+      this.emitter.emit("partial", { text: "" });
+      return;
+    }
 
     const text = `${this.buffer} ${this.partialText}`.trim();
     this.buffer = "";

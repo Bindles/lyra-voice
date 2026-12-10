@@ -3,6 +3,26 @@
 All notable changes to Lyra are recorded here. The format follows Keep a Changelog, and
 the project uses semantic versioning once it reaches 1.0.0.
 
+## [1.1.0] — unreleased
+
+### Added
+
+- Voice debugger: a `debug` event for every routed turn with the transcript, every
+  command candidate and score, why each command lost, the winner, yes/no decisions and
+  wait/match/confirm/run/total timing. `createVoiceDebugger(voice)` keeps a history and
+  records transcripts, confirmation decisions and `commandsOnly`; `replay()` repeats the
+  recorded answers and denies a missing one, so risky commands do not wait.
+  `<VoiceDebugPanel>` in `@lyra/voice/react` renders the same data in a development panel
+  with record and replay controls; its CSS is the separate `@lyra/voice/debug.css` import,
+  so apps that do not mount the panel do not ship it. The session builds the full candidate
+  list only while a `debug` listener is attached, so production turns keep the fast route.
+- Confirmation helper for risky voice commands: `voice.confirm(question, options?)`
+  accepts a spoken or typed yes/no answer and resolves true only for a clear yes. No,
+  timeout, stop, cancel, a replacement check and dispose resolve false. The `confirmation`
+  event and `pendingConfirmation` property drive a prompt; `cancelConfirmation()` closes
+  it. The command facade and the React provider expose the same methods, and the timeout
+  is configurable with `confirmationTimeoutMs`.
+
 ## [1.0.0] — unreleased
 
 First stable release. The voice layer, the React UI and the playground are complete.

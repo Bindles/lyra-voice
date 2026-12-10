@@ -10,6 +10,7 @@ import { dirname, join, resolve } from "node:path";
 
 mkdirSync("dist/react", { recursive: true });
 copyFileSync("src/react/styles.css", "dist/react/styles.css");
+copyFileSync("src/react/debug.css", "dist/react/debug.css");
 // Older builds also emitted dist/styles.css; exports only use dist/react/styles.css.
 rmSync("dist/styles.css", { force: true });
 

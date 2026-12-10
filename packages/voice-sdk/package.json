@@ -32,7 +32,8 @@
     "node": ">=18"
   },
   "sideEffects": [
-    "./dist/react/styles.css"
+    "./dist/react/styles.css",
+    "./dist/react/debug.css"
   ],
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -49,6 +50,7 @@
       "default": "./dist/react/index.js"
     },
     "./styles.css": "./dist/react/styles.css",
+    "./debug.css": "./dist/react/debug.css",
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "import": "./dist/testing/index.js",

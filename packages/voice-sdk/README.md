@@ -10,6 +10,7 @@ dependencies.
 - [Configuration](#configuration)
 - [Events](#events)
 - [Commands](#commands)
+- [Confirming risky commands](#confirming-risky-commands)
 - [Dictation](#dictation)
 - [Assistant](#assistant)
 - [Voice coder](#voice-coder)
@@ -17,6 +18,7 @@ dependencies.
 - [Microphone diagnostics](#microphone-diagnostics)
 - [Adapters](#adapters)
 - [Settings](#settings)
+- [Debugging](#debugging)
 - [React](#react)
 - [Accessibility](#accessibility)
 - [Browser support](#browser-support)
@@ -115,6 +117,7 @@ interface VoiceConfig {
   autoSubmitMs?: number;
   commandThreshold?: number;
   historyLimit?: number;
+  confirmationTimeoutMs?: number;
   settings?: Partial<VoiceSettings>;
   storage?: StorageLike | false | null;
   data?: () => Record<string, unknown>;
@@ -137,6 +140,7 @@ interface VoiceConfig {
 | `autoSubmitMs` | `420` | Silence after the last final before the turn is sent. |
 | `commandThreshold` | `0.72` | Minimum matcher confidence, 0–1. Lower for more recall. |
 | `historyLimit` | `12` | Assistant turns kept (each turn is two messages). |
+| `confirmationTimeoutMs` | `10000` | How long `confirm()` waits for a yes/no answer before resolving false. |
 | `storage` | `localStorage` | Where settings persist. `false` disables persistence. |
 | `data` | none | Context passed to `when()` and the assistant. |
 
@@ -162,6 +166,8 @@ off(); // unsubscribe
 | `command` | `{ id, phrase, transcript, slots, score, alternatives }` |
 | `dictation` | `{ text, raw, source }` — `source` is `"voice"` or `"typed"` |
 | `reply` | `{ text, final }` — assistant text, growing while it streams |
+| `confirmation` | `{ question, state, answer, expiresAt, reason?, transcript?, source? }` — a yes/no check opened or settled. `state` is `pending`, `confirmed`, `denied`, `timeout` or `cancelled`; `answer` is `true` only for a clear yes. |
+| `debug` | `{ transcript, source, commandsOnly, candidates, winnerId?, result, confirmations, timing, explanation }` — every routing decision, with scores and reasons |
 | `turn` | `{ result }` — every routed turn, useful for logging |
 | `wake` | `{ phrase, transcript }` |
 | `error` | `{ code, message, cause? }` |
@@ -203,6 +209,8 @@ voice.speak(text);         // enqueue speech, resolves when idle
 voice.stopSpeaking();
 voice.dispatch(text);      // run text through the exact voice pipeline
 voice.ask(text);           // force an assistant turn, bypassing commands and dictation
+voice.confirm(question, options?); // yes/no gate; true only for a clear yes
+voice.cancelConfirmation(); // close a pending check as false
 voice.setMode(mode);
 voice.updateSettings(patch);
 voice.resetSettings();
@@ -215,6 +223,7 @@ voice.dispose();
 // properties
 voice.settings;
 voice.listening;
+voice.pendingConfirmation; // { question, startedAt, expiresAt, timeoutMs } | null
 voice.recognitionStatus;     // { status, message? } — engine progress, e.g. model loading
 voice.supported;           // recognition available?
 voice.synthesisSupported;
@@ -336,6 +345,68 @@ useEffect(() => {
 
 Or, in React, `useVoiceCommands(commands)` for the lifetime of a component. `commands.all()`
 and `commands.subscribe()` drive the hint UI; `useVoice().commands` is already reactive.
+
+### Confirming risky commands
+
+`confirm()` puts a yes/no gate in front of an action that is hard to undo. It accepts a
+spoken answer or a typed one through `dispatch()`, and resolves `false` unless the user
+gives a clear yes.
+
+```ts
+{
+  id: "delete",
+  phrases: ["delete line {line:number}"],
+  async run({ slots, voice }) {
+    if (!(await voice.confirm(`Delete line ${slots.line}?`))) return;
+    editor.deleteLine(Number(slots.line));
+  },
+}
+```
+
+Answer by voice with “yes”, “yeah”, “sure”, “okay”, “do it” or “go ahead”, or type the
+answer into the same input:
+
+```ts
+input.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") void voice.dispatch(input.value, { source: "typed" });
+});
+```
+
+“No”, “nope”, “cancel”, “stop”, “never mind” and negative contractions such as “don't”
+resolve `false`. Unclear words are ignored, so the check waits for a clear answer or the
+timeout. While a check is open, another command cannot run.
+
+Only a clear yes resolves `true`. No answer, no, the timeout (`confirmationTimeoutMs`,
+10 seconds by default, or a per-check `timeoutMs`), `voice.stop()`, `voice.cancel()`,
+`voice.cancelConfirmation()`, a new `confirm()` and `dispose()` all resolve `false`.
+Pass an `AbortSignal` to cancel from your own UI.
+
+`confirm()` does not speak the question. Show it in your UI, or start the check before you
+speak the question:
+
+```ts
+const answer = voice.confirm("Delete line 4?");
+void voice.speak("Delete line 4?");
+if (!(await answer)) return;
+```
+
+If you await `speak()` first, the answer arrives while no check is open and is routed as
+normal input. The echo guard still applies to answers: a “yes” or “no” that matches the
+assistant's recent speech is ignored, so a spoken prompt must not itself contain those
+words.
+
+```ts
+voice.on("confirmation", ({ question, state, answer }) => {
+  if (state === "pending") showPrompt(question);
+  else if (state === "timeout") showNotice("No answer, so nothing changed.");
+  else if (state === "denied") showNotice("Cancelled.");
+  else hidePrompt(answer);
+});
+```
+
+`voice.pendingConfirmation` is `{ question, startedAt, expiresAt, timeoutMs }` or `null`.
+`<VoiceProvider>` exposes `confirmation`, `confirm()` and `cancelConfirmation()` too, so a
+React prompt can render from context.
 
 ## Dictation
 
@@ -820,6 +891,97 @@ Stored under `lyra-voice:settings`. Corrupt or out-of-range values are repaired 
 `storage: false` keeps everything in memory. Initial values come from
 `{ ...config defaults, ...config.settings }`, but stored values win.
 
+## Debugging
+
+Every routed turn emits a `debug` event. It carries the transcript, the source, all
+command candidates with scores and reasons, the winner, the result and a timing
+breakdown. Use it without the React UI:
+
+```ts
+voice.on("debug", (turn) => console.log(turn));
+// turn.candidates: [{ id, score, phraseScore, priority, status, reason, phrase, slots }, ...]
+// turn.explanation: "go won at 0.945; 2 other commands were scored."
+// turn.confirmations: [{ question, answer, state, transcript, source }, ...]
+// turn.timing: { queuedMs, matchMs, confirmationMs, runMs, totalMs }
+```
+
+`createVoiceDebugger(voice)` keeps a small live history and records turns for replay:
+
+```ts
+import { createVoiceDebugger } from "@lyra/voice";
+
+const debug = createVoiceDebugger(voice);
+await voice.dispatch("go to line 12", { source: "typed" });
+
+debug.entries[0]?.candidates;  // winner first, then losers and skipped commands
+const why = debug.entries[0]?.explanation;
+```
+
+Record a real session, then replay the turns through the same routing pipeline in a test:
+
+```ts
+debug.startRecording();
+await voice.dispatch("go to line 12", { source: "typed" });
+debug.stopRecording();
+
+const fixture = debug.recorded;   // [{ transcript, source, commandsOnly, confirmations }]
+const results = await debug.replay(fixture);
+```
+
+`replay()` calls `dispatch()` again, so it runs commands. It repeats the recorded yes/no
+answers, so a risky command does not wait for input. A fixture with no recorded answer is
+denied. Use a test session or safe commands. Replay is for an idle session: it rejects
+while the microphone is listening, a confirmation is open, a turn is processing or
+speaking, or another replay is running.
+Replay entries are marked `replayed: true` and are not added to the recording. A fixture
+can also be written by hand: `debug.replay([{ transcript: "run the code" }])`. `clear()`
+empties the history and the recording; both live in memory only.
+
+Replay uses the commands and `when` gates registered now. A recording made in a different
+editor state can route differently, so assert the result, not the old score.
+
+### React panel
+
+```tsx
+import { VoiceDebugPanel } from "@lyra/voice/react";
+import "@lyra/voice/styles.css";
+import "@lyra/voice/debug.css";
+
+<VoiceProvider config={config}>
+  <App />
+  <VoiceDebugPanel defaultOpen />
+</VoiceProvider>
+```
+
+The debug styles live in a separate stylesheet, so an app that never mounts the panel
+does not ship its CSS.
+
+The floating panel shows the latest transcript, every candidate score, the reason each
+command lost, the timing breakdown (including confirmation waits), recorded yes/no answers
+and the recent turns. Use **Record** to save turns, then **Replay** to run them again. It
+stays mounted while closed, so history is not lost. Use it in development only. Mounting
+the component is opt-in; the SDK does not add it to your app.
+
+Props: `defaultOpen`, `limit` (recent turns, default 12), `autoRecord` and `className`.
+It must be inside `<VoiceProvider>`.
+
+### Editor integration
+
+Mount one `<VoiceProvider>` around the editor, not one per pane. Pass the editor's
+commands through `config.commands` or register them with `useVoiceCommands`.
+
+- Use `voice.match(text)` to check a command before a palette row runs it.
+- Use `voice.dispatch(text, { commandsOnly: true })` when text must never become
+  dictation.
+- Mount `<VoiceDebugPanel />` only when your build tool's development flag is on. Import
+  `@lyra/voice/debug.css` with it. The panel is fixed and opt-in; the SDK does not add it
+  to your app.
+- In tests, use `createVoiceDebugger(voice)` without React. Record turns, then replay
+  `debug.recorded` through the same router. Confirmations replay from the recording.
+
+The panel reads the session's `debug` event. The session builds the full candidate list
+only while a `debug` listener is attached, so production routes keep the fast path.
+
 ## React
 
 ```bash
@@ -868,6 +1030,7 @@ useVoiceCommands(memoizedCommands);
 | `<CommandHints limitPerGroup />` | Chips generated from the live registry. Runnable examples execute on click. |
 | `<VoiceSettingsPanel />` | Rate, sensitivity, voice, speak/barge-in/dictation switches, reset. |
 | `<MicButton />` | A compact inline toggle for custom layouts. |
+| `<VoiceDebugPanel />` | Development panel for transcripts, candidate scores, lost-command reasons, timing and record/replay. Import `@lyra/voice/debug.css` too. Props: `defaultOpen`, `limit`, `autoRecord`, `className`. |
 
 ### Theming
 

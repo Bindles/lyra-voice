@@ -9,6 +9,7 @@ provider voices, custom editors, headless UIs and a reviewed voice coder.
 - [A headless UI](#a-headless-ui)
 - [A custom editor bridge](#a-custom-editor-bridge)
 - [A voice coder in your app](#a-voice-coder-in-your-app)
+- [Guard a risky command with a yes/no check](#guard-a-risky-command-with-a-yesno-check)
 - [Writing commands people can actually say](#writing-commands-people-can-actually-say)
 - [Accessible voice UX](#accessible-voice-ux)
 - [Multiple languages](#multiple-languages)
@@ -357,6 +358,83 @@ app-local, not exported by the SDK. The playground commits build memory on **Kee
 follows an edited declaration when it can identify it, and clears memory when it cannot;
 a failed build is a frozen record. Fix it refuses after a discard or an edited keep, but
 keeping the failed code unchanged still leaves it available.
+
+## Guard a risky command with a yes/no check
+
+Deleting, sending and overwriting are hard to undo, so ask before you act. Wrap the
+command once and keep the risky work inside the yes branch:
+
+```ts
+import type { CommandDefinition, CommandRunArgs } from "@lyra/voice";
+
+function confirmFirst(
+  command: CommandDefinition,
+  question: (args: CommandRunArgs) => string,
+): CommandDefinition {
+  return {
+    ...command,
+    async run(args) {
+      if (!(await args.voice.confirm(question(args)))) return;
+      await command.run(args);
+    },
+  };
+}
+
+const commands = [
+  confirmFirst(
+    { id: "delete", phrases: ["delete line {line:number}"], run: ({ slots }) => editor.deleteLine(Number(slots.line)) },
+    ({ slots }) => `Delete line ${slots.line}?`,
+  ),
+  confirmFirst(
+    { id: "send", phrases: ["send the message"], run: () => sendMessage() },
+    () => "Send the message?",
+  ),
+  confirmFirst(
+    { id: "overwrite", phrases: ["overwrite the file"], run: () => saveFile() },
+    () => "Overwrite the file?",
+  ),
+];
+```
+
+A `reply` is spoken after `run()` returns even when it returned early, so leave `reply`
+off these commands or speak the success line inside `run()` after the guard.
+
+Show the question in your UI, and answer through the same typed input as every other
+command:
+
+```ts
+voice.on("confirmation", ({ question, state }) => {
+  if (state === "pending") showPrompt(question);
+  else hidePrompt();
+});
+
+input.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  void voice.dispatch(input.value, { source: "typed" });
+});
+```
+
+`yes`, `yeah`, `sure`, `okay`, `do it` and `go ahead` confirm. `no`, `cancel`, `stop`,
+`never mind` and negative contractions such as “don't” do not. Any no in the answer wins.
+Unclear words are ignored, so the check waits for a clear answer or the timeout. While
+the check is open, no other command runs.
+
+Only a clear yes resolves `true`. The timeout (10 seconds by default, or per check) plus
+`stop()`, `cancel()`, `cancelConfirmation()`, a replacement check and `dispose()` resolve
+`false`. Pass `{ timeoutMs }` or `{ signal }` to control the wait from your own UI.
+
+`confirm()` never speaks the question. To speak it, start the check first, or the answer
+arrives while no check is open and is routed as normal input:
+
+```ts
+const answer = voice.confirm("Delete line 4?");
+void voice.speak("Delete line 4?");
+if (!(await answer)) return;
+```
+
+Do not put “yes” or “no” in a spoken prompt: the echo guard drops an answer that matches
+the assistant's recent speech, and a spoken prompt becomes the assistant's speech. Show
+the words on screen instead, or accept a typed answer.
 
 ## Writing commands people can actually say
 

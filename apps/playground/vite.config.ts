@@ -25,6 +25,10 @@ export default defineConfig({
         replacement: fileURLToPath(new URL("../../packages/voice-sdk/src/react/styles.css", import.meta.url)),
       },
       {
+        find: /^@lyra\/voice\/debug\.css$/,
+        replacement: fileURLToPath(new URL("../../packages/voice-sdk/src/react/debug.css", import.meta.url)),
+      },
+      {
         find: /^@lyra\/voice\/react$/,
         replacement: fileURLToPath(new URL("../../packages/voice-sdk/src/react/index.ts", import.meta.url)),
       },

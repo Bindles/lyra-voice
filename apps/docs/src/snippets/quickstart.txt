@@ -1,0 +1,28 @@
+import { createVoice } from "@lyra/voice";
+
+const voice = createVoice({
+  mode: "hands-free",
+  whisper: { model: "onnx-community/whisper-tiny.en" },
+  commands: [
+    {
+      id: "blue",
+      phrases: ["make it blue", "turn it blue", "go blue"],
+      example: "make it blue",
+      run: () => {
+        document.querySelector("#panel")!.setAttribute("data-color", "blue");
+      },
+    },
+  ],
+});
+
+const mic = document.querySelector<HTMLButtonElement>("#mic")!;
+
+mic.addEventListener("click", () => {
+  voice.toggle();
+  mic.setAttribute("aria-pressed", String(voice.listening));
+});
+
+voice.on("state", ({ state }) => {
+  document.querySelector("#status")!.textContent =
+    state === "listening" ? "Listening. Say “make it blue”." : state;
+});

@@ -24,3 +24,4 @@ export {
   type VoiceOrbProps,
   type VoiceTranscriptProps,
 } from "./components";
+export { VoiceDebugPanel, type VoiceDebugPanelProps } from "./debug-panel";

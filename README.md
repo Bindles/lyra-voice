@@ -357,6 +357,10 @@ voice.on("command", ({ id, slots, score }) => track(id, score));
 voice.start();
 ```
 
+Want one working command before the full SDK tour? The v1.1 adoption kit has a
+five-minute quickstart and runnable plain TypeScript, React and Next.js starters in
+[`apps/docs`](apps/docs/README.md). All three start with **“make it blue”**.
+
 ## The voice coder seam
 
 `createVoiceCoder` packages the flow behind the demo's build command: write code for
@@ -480,6 +484,8 @@ packages/voice-sdk/       the SDK: core, commands, dictation, adapters, React
   src/react/              provider, hooks, components, styles.css
   test/                   unit tests (matcher, dictation, session, editor, …)
 apps/playground/          the demo coding playground
+apps/docs/                the v1.1 adoption kit: quickstart and starter guide
+examples/                 vanilla-ts, react and nextjs starters
 docs/recipes.md           provider wiring, custom UIs, editor bridges, the voice coder
 docs/creation.md          the design and build notes
 BLOG.md                   the launch post
@@ -491,6 +497,8 @@ MARKETING.md              positioning, launch copy and press facts
 ```bash
 bun install
 bun run dev          # the playground
+bun run dev:docs     # the adoption kit docs
+bun run adoption:check # build the SDK, docs and all three starters
 bun run test         # SDK + playground tests
 bun run test:e2e     # real-model browser test (system Edge on Windows)
 bun run typecheck    # both packages
@@ -533,8 +541,8 @@ included.
 or base (~90 MB) and the local assistant (~275 MB) on first use.
 
 **Is it ready for production?** v1 is stable for the documented scope. Test your
-browsers, microphones and languages. Mobile hardening and a voice debugger are the main
-v1.1 priorities. Locale packs are future work.
+browsers, microphones and languages. Mobile hardening is the main v1.1 priority; the
+voice debugger ships in v1.1. Locale packs are future work.
 
 **Why a coding playground?** Code is the least forgiving test: exact offsets, destructive
 edits, a real run, and a clear reason to review before commit.
@@ -548,6 +556,9 @@ Node and in bundlers; a CommonJS build is not included. The package is publish-r
 it is not on npm yet. Voice input runs on-device with Whisper by default, with Web Speech
 as the fallback.
 
+The v1.1 adoption kit has started in [`apps/docs`](apps/docs/README.md), with runnable
+starters under `examples/`. The kit is a preview and is not deployed.
+
 ## Project docs
 
 - [Launch post](BLOG.md)
@@ -556,6 +567,7 @@ as the fallback.
 - [Product specification](SPEC.md)
 - [Task board](TASKS.md)
 - [Changelog](CHANGELOG.md)
+- [Adoption kit](apps/docs/README.md)
 - [Recipes](docs/recipes.md)
 - [Deploy notes](docs/deploy.md)
 

@@ -1,6 +1,8 @@
 node_modules/
 dist/
 .vite/
+.next/
+*.tsbuildinfo
 .freebuff/
 .cloud-attachments/
 *.log

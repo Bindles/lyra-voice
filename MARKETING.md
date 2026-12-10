@@ -131,7 +131,7 @@ for the layer a microphone button misses.
 | We need other languages. | Whisper supports multilingual models. The built-in command phrases are English in v1; locale packs are future work. |
 | Is it free? | The SDK is MIT. Local models are free to run. A hosted provider you choose may charge. |
 | Does it record audio? | No. The SDK does not record or upload audio. The browser recogniser you choose may have its own policy. |
-| Can we use it in production? | v1 is stable for the documented scope. Test your browsers and devices. Mobile hardening and a voice debugger are the next priorities. |
+| Can we use it in production? | v1 is stable for the documented scope. Test your browsers and devices. Mobile hardening is the next priority. |
 | Why ESM only? | Modern bundlers and Node 18+ handle ESM. A CommonJS build is not in v1. |
 | Is the demo using a big model? | No. It uses Whisper base and SmolLM2 360M. Drafts and checks make the small model safe to use. |
 

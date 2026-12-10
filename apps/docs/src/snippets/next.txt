@@ -1,0 +1,12 @@
+"use client";
+
+import dynamic from "next/dynamic";
+
+const VoiceDemo = dynamic(() => import("./voice-demo"), {
+  ssr: false,
+  loading: () => <p>Loading the voice UI…</p>,
+});
+
+export function ClientOnlyDemo() {
+  return <VoiceDemo />;
+}

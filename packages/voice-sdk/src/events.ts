@@ -26,6 +26,11 @@ export class Emitter<Events extends object> {
     this.listeners.get(event)?.delete(listener as (payload: unknown) => void);
   }
 
+  /** True when at least one listener is attached. Used to skip debug work. */
+  has<K extends keyof Events>(event: K): boolean {
+    return (this.listeners.get(event)?.size ?? 0) > 0;
+  }
+
   emit<K extends keyof Events>(event: K, payload: Events[K]): void {
     const set = this.listeners.get(event);
     if (!set) return;

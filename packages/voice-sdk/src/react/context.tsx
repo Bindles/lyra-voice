@@ -11,6 +11,8 @@ import {
 import { createVoice, type VoiceSession } from "../core/session";
 import type {
   CommandDefinition,
+  ConfirmationEvent,
+  ConfirmOptions,
   DispatchOptions,
   ListeningMode,
   RecognitionStatus,
@@ -44,6 +46,10 @@ export interface VoiceContextValue {
   speak(text: string): Promise<void>;
   stopSpeaking(): void;
   dispatch(text: string, options?: DispatchOptions): Promise<TurnResult>;
+  /** Latest yes/no check: pending, then confirmed, denied, timeout or cancelled. */
+  confirmation: ConfirmationEvent | null;
+  confirm(question: string, options?: ConfirmOptions): Promise<boolean>;
+  cancelConfirmation(reason?: string): boolean;
   setSetting<K extends keyof VoiceSettings>(key: K, value: VoiceSettings[K]): void;
   updateSettings(patch: Partial<VoiceSettings>): void;
   resetSettings(): void;
@@ -173,6 +179,7 @@ export function VoiceProvider({ config, children, autoStart = false }: VoiceProv
   const [recognition, setRecognition] = useState(() => voice.recognitionStatus);
   const [settings, setSettings] = useState<VoiceSettings>(() => voice.settings);
   const [commands, setCommands] = useState<CommandDefinition[]>(() => voice.commands.all());
+  const [confirmation, setConfirmation] = useState<ConfirmationEvent | null>(null);
 
   useEffect(() => {
     const offs = [
@@ -187,6 +194,7 @@ export function VoiceProvider({ config, children, autoStart = false }: VoiceProv
         setSettings(event.settings);
         setMode(event.settings.mode);
       }),
+      voice.on("confirmation", (event) => setConfirmation(event)),
     ];
     const offCommands = voice.commands.subscribe(() => setCommands(voice.commands.all()));
     return () => {
@@ -243,6 +251,9 @@ export function VoiceProvider({ config, children, autoStart = false }: VoiceProv
     speak: (text) => voice.speak(text),
     stopSpeaking: () => voice.stopSpeaking(),
     dispatch: (text, options) => voice.dispatch(text, options),
+    confirmation,
+    confirm: (question, options) => voice.confirm(question, options),
+    cancelConfirmation: (reason) => voice.cancelConfirmation(reason),
     setSetting,
     updateSettings: (patch) => voice.updateSettings(patch),
     resetSettings: () => voice.resetSettings(),

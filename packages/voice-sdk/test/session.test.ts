@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createVoice, type VoiceSession } from "../src/core/session";
 import { createMockRecognition, createMockSynthesis } from "../src/testing/mock";
 import type { CommandDefinition, RecognitionAdapter, VoiceConfig, VoiceError } from "../src/types";
@@ -113,6 +113,21 @@ describe("routing", () => {
     voice.on("command", (event) => seen.push(event.id));
     await voice.dispatch("run the code");
     expect(seen).toEqual(["run"]);
+  });
+
+  it("skips debug diagnostics until a debug listener attaches", async () => {
+    const { voice } = harness();
+    const route = vi.spyOn(voice.commands, "route");
+
+    await voice.dispatch("run", { source: "typed" });
+    expect(route).not.toHaveBeenCalled();
+
+    const seen: number[] = [];
+    voice.on("debug", (turn) => seen.push(turn.id));
+    await voice.dispatch("run", { source: "typed" });
+
+    expect(route).toHaveBeenCalledTimes(1);
+    expect(seen).toEqual([1]);
   });
 
   it("commandsOnly never falls through to dictation", async () => {

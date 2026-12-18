@@ -19,9 +19,11 @@
     "test:e2e": "bun run --cwd apps/playground test:e2e",
     "smoke": "bun run --cwd apps/playground smoke",
     "check:pack": "node scripts/check-pack.mjs",
-    "release:check": "bun run typecheck && bun run test && bun run build && bun run smoke && bun run check:pack"
+    "check:release": "node scripts/check-release.mjs",
+    "release:check": "bun run check:release && bun run typecheck && bun run test && bun run build && bun run smoke && bun run check:pack"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
     "typescript": "^5.7.0",
     "vitest": "^3.2.0"
   }

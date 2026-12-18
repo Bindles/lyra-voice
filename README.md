@@ -541,20 +541,20 @@ included.
 or base (~90 MB) and the local assistant (~275 MB) on first use.
 
 **Is it ready for production?** v1 is stable for the documented scope. Test your
-browsers, microphones and languages. Mobile hardening is the main v1.1 priority; the
-voice debugger ships in v1.1. Locale packs are future work.
+browsers, microphones and languages. Mobile hardening is the main next priority; the
+voice debugger and confirmation helper ship in 1.1. Locale packs are future work.
 
 **Why a coding playground?** Code is the least forgiving test: exact offsets, destructive
 edits, a real run, and a clear reason to review before commit.
 
 ## Status
 
-`1.0.0`. The core, React layer, editor kit, context-aware voice-coder seam and demo are
-complete and tested. The live demo is
+`1.1.0`. The core, React layer, editor kit, context-aware voice-coder seam, voice
+debugger and confirmation helper are complete and tested. The live demo is
 [lyra-aj0b28.freebuff.site](https://lyra-aj0b28.freebuff.site). v1 ships ESM that loads in
-Node and in bundlers; a CommonJS build is not included. The package is publish-ready, but
-it is not on npm yet. Voice input runs on-device with Whisper by default, with Web Speech
-as the fallback.
+Node and in bundlers; a CommonJS build is not included. The package is ready for its
+first npm publish, but it is not on npm yet. Voice input runs on-device with Whisper by
+default, with Web Speech as the fallback.
 
 The v1.1 adoption kit has started in [`apps/docs`](apps/docs/README.md), with runnable
 starters under `examples/`. The kit is a preview and is not deployed.

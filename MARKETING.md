@@ -3,6 +3,9 @@
 Everything needed to launch Lyra 1.0: positioning, copy, demo script, metadata, press
 facts, and a launch checklist.
 
+> **Archive:** this kit documents the 1.0.0 launch. The current SDK release is 1.1.0.
+> See [CHANGELOG.md](CHANGELOG.md) for the current changes.
+
 **Live demo:** https://lyra-aj0b28.freebuff.site
 **Launch post:** [BLOG.md](BLOG.md)
 **How it was built:** [docs/creation.md](docs/creation.md)
@@ -10,12 +13,12 @@ facts, and a launch checklist.
 ## 0. Read this before you post
 
 The live playground is public and serves the new page, screenshots and social card.
-Two things still stand between this kit and a clean launch:
+One thing still stands between this kit and a clean launch:
 
 1. `@lyra/voice@1.0.0` is not published to npm. The npm links below are ready, but they
    will 404 until you publish.
-2. The GitHub repository is private. Links to the source and the package metadata will
-   not open for other people until you make it public or change the links.
+
+The GitHub repository is public, so the source and package metadata links resolve.
 
 Do not claim user numbers, testimonials, benchmarks, or mobile certification. None of
 those exist for v1. The product is strong enough without invented proof.
@@ -457,7 +460,7 @@ ESM-only.
 | License | MIT |
 | Package | `@lyra/voice` (publish pending) |
 | Demo | https://lyra-aj0b28.freebuff.site |
-| Source | https://github.com/bindlez/lyra-voice (currently private) |
+| Source | https://github.com/bindlez/lyra-voice |
 | Stack | TypeScript, React 19, Vite 7, Transformers.js, Whisper, SmolLM2 360M |
 | Package size | 68 files, about 102 KB |
 | Tests | 523 unit tests, 47 browser tests |
@@ -487,7 +490,7 @@ Lyra is built by [bindlez](https://github.com/bindlez). More work:
 
 - [x] Commit and push the launch content to `main` (`d437fd3`).
 - [x] Run `bun run release:check` on the launch content.
-- [ ] Make the GitHub repository public, or change every source link.
+- [x] Make the GitHub repository public, or change every source link.
 - [ ] Publish `@lyra/voice@1.0.0` to npm.
 - [x] Build and deploy the final site. Confirm the live URL, HTTPS, `/og.png`,
       `/shots/hero.png` and the meta tags are live.

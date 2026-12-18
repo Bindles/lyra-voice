@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createVoiceDebugger } from "../debug/debugger";
 import type {
   CommandCandidate,
@@ -109,7 +109,10 @@ function Candidate({
   );
 }
 
-function TurnDetail({ turn }: { turn: VoiceDebugTurn }) {
+function TurnDetail({ turn, compact = false }: { turn: VoiceDebugTurn; compact?: boolean }) {
+  const candidates = compact ? turn.candidates.slice(0, 5) : turn.candidates;
+  const hiddenCandidates = turn.candidates.length - candidates.length;
+
   return (
     <div className="lv-debug__turn">
       <p className="lv-debug__quote">“{turn.transcript}”</p>
@@ -152,11 +155,14 @@ function TurnDetail({ turn }: { turn: VoiceDebugTurn }) {
 
       <div className="lv-debug__section-head">
         <h3>Command candidates</h3>
-        <span>threshold {thresholdText(turn.threshold)}</span>
+        <span>
+          {hiddenCandidates > 0 ? `top ${candidates.length} of ${turn.candidates.length} · ` : ""}
+          threshold {thresholdText(turn.threshold)}
+        </span>
       </div>
-      {turn.candidates.length ? (
+      {candidates.length ? (
         <ol className="lv-debug__candidates">
-          {turn.candidates.map((candidate, index) => (
+          {candidates.map((candidate, index) => (
             <Candidate
               key={candidate.id}
               candidate={candidate}
@@ -167,6 +173,11 @@ function TurnDetail({ turn }: { turn: VoiceDebugTurn }) {
         </ol>
       ) : (
         <p className="lv-debug__empty-line">No commands are registered.</p>
+      )}
+      {hiddenCandidates > 0 && (
+        <p className="lv-debug__empty-line">
+          {hiddenCandidates} lower-scoring {hiddenCandidates === 1 ? "command" : "commands"} hidden.
+        </p>
       )}
     </div>
   );
@@ -179,18 +190,22 @@ export interface VoiceDebugPanelProps {
   limit?: number;
   /** Start recording turns when the panel mounts. */
   autoRecord?: boolean;
+  /** Show the latest turn and top five candidates only; hide record, replay and history. */
+  compact?: boolean;
   className?: string;
 }
 
 /**
- * A development-only floating panel. Mount it inside `<VoiceProvider>`.
+ * A floating debug panel. Mount it inside `<VoiceProvider>`.
  * It shows the transcript, every candidate score, why a command lost and the
  * timing. Record turns, then replay them through the same session for a test.
+ * `compact` gives a small, read-only latest-turn view for a live app.
  */
 export function VoiceDebugPanel({
   defaultOpen = false,
   limit = 12,
   autoRecord = false,
+  compact = false,
   className,
 }: VoiceDebugPanelProps) {
   const { voice } = useVoice();
@@ -215,6 +230,7 @@ export function VoiceDebugPanel({
       debug={debug}
       defaultOpen={defaultOpen}
       limit={limit}
+      compact={compact}
       className={className}
     />
   );
@@ -224,11 +240,13 @@ function VoiceDebugPanelBody({
   debug,
   defaultOpen,
   limit,
+  compact,
   className,
 }: {
   debug: VoiceDebugger;
   defaultOpen: boolean;
   limit: number;
+  compact: boolean;
   className?: string;
 }) {
   const snapshot = useSyncExternalStore(debug.subscribe, debug.getSnapshot, debug.getSnapshot);
@@ -237,6 +255,15 @@ function VoiceDebugPanelBody({
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [replaying, setReplaying] = useState(false);
   const [replayError, setReplayError] = useState<string | null>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(open);
+
+  useEffect(() => {
+    if (open && !wasOpen.current) closeRef.current?.focus();
+    else if (!open && wasOpen.current) toggleRef.current?.focus();
+    wasOpen.current = open;
+  }, [open]);
 
   // Replay drives the live session; never do that under a live prompt or mic.
   const busy = state === "processing" || state === "speaking";
@@ -249,9 +276,10 @@ function VoiceDebugPanelBody({
         : null;
   const entries = snapshot.entries;
   const visible = entries.slice(0, Math.max(1, limit));
-  const selected =
-    (selectedId === null ? visible[0] : visible.find((entry) => entry.id === selectedId)) ??
-    visible[0];
+  const selected = compact
+    ? visible[0]
+    : ((selectedId === null ? visible[0] : visible.find((entry) => entry.id === selectedId)) ??
+      visible[0]);
 
   const clear = () => {
     debug.clear();
@@ -283,7 +311,10 @@ function VoiceDebugPanelBody({
   };
 
   return (
-    <div className={cx("lv-debug", className)} data-open={open ? "true" : "false"}>
+    <div
+      className={cx("lv-debug", compact && "lv-debug--compact", className)}
+      data-open={open ? "true" : "false"}
+    >
       {open && (
         <section className="lv-debug__panel" role="region" aria-label="Voice debug">
           <header className="lv-debug__head">
@@ -292,23 +323,28 @@ function VoiceDebugPanelBody({
               <h2 className="lv-debug__title">Voice debug</h2>
             </div>
             <div className="lv-debug__actions">
+              {compact ? null : (
+                <>
+                  <button
+                    type="button"
+                    className="lv-debug__button"
+                    aria-pressed={snapshot.recording}
+                    onClick={toggleRecording}
+                  >
+                    {snapshot.recording ? "Stop" : "Record"}
+                  </button>
+                  <button
+                    type="button"
+                    className="lv-debug__button"
+                    onClick={clear}
+                    disabled={!entries.length && !snapshot.recorded.length}
+                  >
+                    Clear
+                  </button>
+                </>
+              )}
               <button
-                type="button"
-                className="lv-debug__button"
-                aria-pressed={snapshot.recording}
-                onClick={toggleRecording}
-              >
-                {snapshot.recording ? "Stop" : "Record"}
-              </button>
-              <button
-                type="button"
-                className="lv-debug__button"
-                onClick={clear}
-                disabled={!entries.length && !snapshot.recorded.length}
-              >
-                Clear
-              </button>
-              <button
+                ref={closeRef}
                 type="button"
                 className="lv-debug__close"
                 onClick={() => setOpen(false)}
@@ -321,7 +357,7 @@ function VoiceDebugPanelBody({
 
           <div className="lv-debug__body">
             {selected ? (
-              <TurnDetail turn={selected} />
+              <TurnDetail turn={selected} compact={compact} />
             ) : (
               <div className="lv-debug__empty">
                 <p>No turns yet.</p>
@@ -329,67 +365,72 @@ function VoiceDebugPanelBody({
               </div>
             )}
 
-            <div className="lv-debug__record">
-              <div className="lv-debug__record-state">
-                <strong>{snapshot.recorded.length}</strong>
-                <span>
-                  {snapshot.recorded.length === 1 ? "turn recorded" : "turns recorded"}
-                </span>
-                {snapshot.recording && <em>recording</em>}
-              </div>
-              <button
-                type="button"
-                className="lv-debug__button lv-debug__button--accent"
-                onClick={replay}
-                disabled={!snapshot.recorded.length || replaying || Boolean(blockedReason)}
-                title={blockedReason ?? undefined}
-              >
-                {replaying ? "Replaying…" : "Replay"}
-              </button>
-            </div>
-            {blockedReason && <p className="lv-debug__note">{blockedReason}</p>}
-            {replayError && <p className="lv-debug__error">{replayError}</p>}
-
-            {visible.length > 0 && (
-              <div className="lv-debug__section">
-                <div className="lv-debug__section-head">
-                  <h3>Recent</h3>
-                  {selectedId !== null && (
-                    <button
-                      type="button"
-                      className="lv-debug__link"
-                      onClick={() => setSelectedId(null)}
-                    >
-                      Latest
-                    </button>
-                  )}
+            {compact ? null : (
+              <>
+                <div className="lv-debug__record">
+                  <div className="lv-debug__record-state">
+                    <strong>{snapshot.recorded.length}</strong>
+                    <span>
+                      {snapshot.recorded.length === 1 ? "turn recorded" : "turns recorded"}
+                    </span>
+                    {snapshot.recording && <em>recording</em>}
+                  </div>
+                  <button
+                    type="button"
+                    className="lv-debug__button lv-debug__button--accent"
+                    onClick={replay}
+                    disabled={!snapshot.recorded.length || replaying || Boolean(blockedReason)}
+                    title={blockedReason ?? undefined}
+                  >
+                    {replaying ? "Replaying…" : "Replay"}
+                  </button>
                 </div>
-                <ul className="lv-debug__history">
-                  {visible.map((entry) => (
-                    <li key={entry.id}>
-                      <button
-                        type="button"
-                        data-active={entry.id === selected?.id ? "true" : undefined}
-                        onClick={() => setSelectedId(entry.id)}
-                      >
-                        <span>{entry.transcript || "(empty)"}</span>
-                        <em>{entry.winnerId ?? entry.result.kind}</em>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
+                {blockedReason && <p className="lv-debug__note">{blockedReason}</p>}
+                {replayError && <p className="lv-debug__error">{replayError}</p>}
 
-            <p className="lv-debug__note">
-              Replay repeats recorded yes/no answers and runs the commands again. Recording
-              lives in memory only.
-            </p>
+                {visible.length > 0 && (
+                  <div className="lv-debug__section">
+                    <div className="lv-debug__section-head">
+                      <h3>Recent</h3>
+                      {selectedId !== null && (
+                        <button
+                          type="button"
+                          className="lv-debug__link"
+                          onClick={() => setSelectedId(null)}
+                        >
+                          Latest
+                        </button>
+                      )}
+                    </div>
+                    <ul className="lv-debug__history">
+                      {visible.map((entry) => (
+                        <li key={entry.id}>
+                          <button
+                            type="button"
+                            data-active={entry.id === selected?.id ? "true" : undefined}
+                            onClick={() => setSelectedId(entry.id)}
+                          >
+                            <span>{entry.transcript || "(empty)"}</span>
+                            <em>{entry.winnerId ?? entry.result.kind}</em>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <p className="lv-debug__note">
+                  Replay repeats recorded yes/no answers and runs the commands again.
+                  Recording lives in memory only.
+                </p>
+              </>
+            )}
           </div>
         </section>
       )}
 
       <button
+        ref={toggleRef}
         type="button"
         className="lv-debug__toggle"
         aria-expanded={open}

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import {
+  VoiceDebugPanel,
   VoiceDock,
   VoiceProvider,
   useVoice,
@@ -379,6 +380,8 @@ function PlaygroundView({ playground }: { playground: Playground }) {
         onClose={playground.closeCommands}
         onBuild={(request) => void playground.build(request)}
       />
+
+      <VoiceDebugPanel compact defaultOpen={false} />
     </div>
   );
 }

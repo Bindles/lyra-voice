@@ -1,5 +1,5 @@
 /*
- * Lyra voice debug panel. Import it only in development:
+ * Lyra voice debug panel. Import it where the panel is mounted:
  *   import "@lyra/voice/debug.css";
  */
 
@@ -51,6 +51,11 @@
     var(--lv-bg);
   box-shadow: 0 24px 70px -24px rgba(0, 0, 0, 0.95);
   backdrop-filter: blur(14px);
+}
+
+.lv-debug--compact .lv-debug__panel {
+  width: min(352px, calc(100vw - 24px));
+  max-height: min(62vh, 560px);
 }
 
 .lv-debug__head {
@@ -684,6 +689,10 @@
   .lv-debug__panel {
     width: calc(100vw - 24px);
     max-height: 76vh;
+  }
+
+  .lv-debug--compact .lv-debug__panel {
+    max-height: 70vh;
   }
 
   .lv-debug__timing {

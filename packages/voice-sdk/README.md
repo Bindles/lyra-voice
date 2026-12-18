@@ -759,6 +759,17 @@ Built in:
 `stop()` is expected to flush a final result, then emit `end`. The session restarts the
 adapter after `end` while the mic is on, so adapters do not need restart logic.
 
+### Codefield
+
+The package also ships `dist/codefield/lyra-codefield.js`, a single-file browser ESM
+provider for Codefield's recognition contract with no private Lyra imports. The Whisper
+runtime loads from jsDelivr. It registers through
+`window.CodefieldVoice` when present, uses on-device Whisper, and never parses commands
+or touches the editor. A manifest and SHA-256 file sit next to it. Codefield's loader
+loads this bundle only as an opt-in canary. The `@lyra/voice/codefield` export points at
+this bundle, so hosts do not deep-import `dist/integrations`. Stop discards a final that
+arrives during teardown, so a Stop click cannot edit after it.
+
 #### On-device Whisper
 
 `createWhisperRecognition()` is the default recogniser: Whisper runs locally, with no
@@ -954,16 +965,18 @@ import "@lyra/voice/debug.css";
 ```
 
 The debug styles live in a separate stylesheet, so an app that never mounts the panel
-does not ship its CSS.
+does not ship its CSS. `compact` shows only the latest turn and the top five candidates,
+with no record, replay or history controls. Use it for a small, read-only live view.
 
-The floating panel shows the latest transcript, every candidate score, the reason each
-command lost, the timing breakdown (including confirmation waits), recorded yes/no answers
-and the recent turns. Use **Record** to save turns, then **Replay** to run them again. It
-stays mounted while closed, so history is not lost. Use it in development only. Mounting
-the component is opt-in; the SDK does not add it to your app.
+The full panel shows the latest transcript, every candidate score, the reason each command
+lost, the timing breakdown (including confirmation waits), recorded yes/no answers and the
+recent turns. Use **Record** to save turns, then **Replay** to run them again. It stays
+mounted while closed, so history is not lost. Use the full view in development; the compact
+view is suitable for a live app. Mounting the component is opt-in; the SDK does not add it
+to your app.
 
-Props: `defaultOpen`, `limit` (recent turns, default 12), `autoRecord` and `className`.
-It must be inside `<VoiceProvider>`.
+Props: `defaultOpen`, `limit` (recent turns, default 12), `autoRecord`, `compact` and
+`className`. It must be inside `<VoiceProvider>`.
 
 ### Editor integration
 
@@ -973,14 +986,14 @@ commands through `config.commands` or register them with `useVoiceCommands`.
 - Use `voice.match(text)` to check a command before a palette row runs it.
 - Use `voice.dispatch(text, { commandsOnly: true })` when text must never become
   dictation.
-- Mount `<VoiceDebugPanel />` only when your build tool's development flag is on. Import
-  `@lyra/voice/debug.css` with it. The panel is fixed and opt-in; the SDK does not add it
-  to your app.
+- Mount `<VoiceDebugPanel />` in development, or use `<VoiceDebugPanel compact />` for a
+  small read-only live view. Import `@lyra/voice/debug.css` with either. The panel is fixed
+  and opt-in; the SDK does not add it to your app.
 - In tests, use `createVoiceDebugger(voice)` without React. Record turns, then replay
   `debug.recorded` through the same router. Confirmations replay from the recording.
 
-The panel reads the session's `debug` event. The session builds the full candidate list
-only while a `debug` listener is attached, so production routes keep the fast path.
+The panel reads the session's `debug` event. Mounting it attaches a debug listener, so the
+session builds the full candidate list; apps without the panel keep the fast route.
 
 ## React
 
@@ -1030,7 +1043,7 @@ useVoiceCommands(memoizedCommands);
 | `<CommandHints limitPerGroup />` | Chips generated from the live registry. Runnable examples execute on click. |
 | `<VoiceSettingsPanel />` | Rate, sensitivity, voice, speak/barge-in/dictation switches, reset. |
 | `<MicButton />` | A compact inline toggle for custom layouts. |
-| `<VoiceDebugPanel />` | Development panel for transcripts, candidate scores, lost-command reasons, timing and record/replay. Import `@lyra/voice/debug.css` too. Props: `defaultOpen`, `limit`, `autoRecord`, `className`. |
+| `<VoiceDebugPanel />` | Panel for transcripts, candidate scores, lost-command reasons, timing and record/replay. Import `@lyra/voice/debug.css` too. Props: `defaultOpen`, `limit`, `autoRecord`, `compact`, `className`. `compact` limits the view to the latest turn and top five candidates. |
 
 ### Theming
 
@@ -1094,7 +1107,7 @@ Known limits: Whisper's first load is a model download and its accuracy is tied 
 model you pick; Web Speech relies on the browser vendor and needs a network; iOS Safari
 pauses recognition when the screen locks; microphone permission must be granted from a
 user gesture. For production-deterministic STT/TTS, plug in a server-backed adapter — see
-[`docs/recipes.md`](../../docs/recipes.md).
+[`docs/recipes.md`](https://github.com/bindlez/lyra-voice/blob/main/docs/recipes.md).
 
 ## Testing
 
